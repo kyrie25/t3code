@@ -1,3 +1,4 @@
+import { ProviderDriverKind } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -18,7 +19,6 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import { AlertTriangleIcon, ExternalLinkIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
-  Fragment,
   type ReactNode,
   type RefObject,
   use,
@@ -38,7 +38,7 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { LimitWindows, PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -47,6 +47,8 @@ import {
   formatResetsIn,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
+
+const HTTP_QUOTA_DRIVER = ProviderDriverKind.make("http-quota");
 
 function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");
@@ -572,7 +574,9 @@ function PoolBar({
               color={normalizeProviderAccentColor(member.account.accentColor) ?? color}
               now={now}
               index={position + 1}
-              showAccountName={pool.columns.length > 1}
+              showAccountName={
+                pool.columns.length > 1 || member.account.driver === HTTP_QUOTA_DRIVER
+              }
             />
           ) : pool.kind === "monthly" && member.account.limits.zeroSpendCap ? (
             <div
@@ -625,7 +629,8 @@ function PoolWindowCard({
             {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
           </span>
         </span>
-        {nextRefill && pool.columns.length > 1 ? (
+        {nextRefill &&
+        (pool.columns.length > 1 || nextRefill.member.account.driver === HTTP_QUOTA_DRIVER) ? (
           <span className="text-xs text-muted-foreground tabular-nums">
             <T context="usage limit refill">
               <span className="font-medium text-foreground">
@@ -644,16 +649,25 @@ function PoolWindowCard({
   );
 }
 
-function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: number }) {
-  const color = barColor(pool.driver);
-  const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
+function PoolSection({
+  pool,
+  now,
+  label = providerClients.get(pool.driver)?.label ?? String(pool.driver),
+  driver = pool.driver,
+}: {
+  readonly pool: LimitPool;
+  readonly now: number;
+  readonly label?: string;
+  readonly driver?: ProviderDriverKind;
+}) {
+  const color = barColor(driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
       <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
         <ProviderInstanceIcon
-          driverKind={pool.driver}
+          driverKind={driver}
           displayName={label}
           indicatorBackground="var(--background)"
           className="size-5"
@@ -691,7 +705,37 @@ export function UsageLimitsPooled({
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  const quotaSources = collectHttpQuotaSources(presentations);
+  // Each HTTP account reports independent windows, even if two sources use the same IDs.
+  const quotaSections = collectHttpQuotaSources(presentations).flatMap((source) =>
+    (source.quotaAccounts ?? []).map((account) => {
+      const provider = presentations
+        .get(source.environmentId)
+        ?.serverConfig?.providers.find(
+          (provider) => provider.instanceId === account.providerInstanceId,
+        );
+      const key = JSON.stringify(["http", source.environmentId, source.id, account.id]);
+      const [pool] = collectLimitPools(
+        [
+          {
+            key,
+            driver: HTTP_QUOTA_DRIVER,
+            displayName: account.label,
+            accentColor: provider?.accentColor,
+            email: undefined,
+            plan: undefined,
+            environments: [],
+            sourceLabel: source.label,
+            redeem: null,
+            limits: { checkedAt: source.checkedAt, windows: account.windows },
+          },
+        ],
+        now,
+      );
+      const label =
+        source.label === account.label ? source.label : `${source.label} · ${account.label}`;
+      return { key, pool: pool!, label, driver: provider?.driver ?? HTTP_QUOTA_DRIVER };
+    }),
+  );
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
@@ -699,16 +743,17 @@ export function UsageLimitsPooled({
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      quotaSections.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
         {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection pool={pool} now={now} />
-          </Fragment>
+          <PoolSection key={pool.driver} pool={pool} now={now} />
+        ))}
+        {quotaSections.map(({ key, pool, label, driver }) => (
+          <PoolSection key={key} pool={pool} now={now} label={label} driver={driver} />
         ))}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
@@ -718,23 +763,12 @@ export function UsageLimitsPooled({
               handle={segmentPopover}
               actions={segmentPopoverActions}
               payload={payload}
-              pools={pools}
+              pools={[...pools, ...quotaSections.map((section) => section.pool)]}
               now={now}
             />
           ) : null
         }
       </Popover>
-      {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-3 rounded-xl border p-4">
-          <h2 className="text-sm font-medium">{source.label}</h2>
-          {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1">
-              <h3 className="text-sm font-medium">{account.label}</h3>
-              <LimitWindows windows={account.windows} now={now} />
-            </div>
-          ))}
-        </section>
-      ))}
       {externalLinks.map((link) => (
         <section
           key={link.url}

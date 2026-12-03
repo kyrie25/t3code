@@ -3,6 +3,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
@@ -102,4 +104,54 @@ describe("UsageLimitsPooled next refill", () => {
     );
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
   });
+});
+
+it("opens a native quota segment for an HTTP account and shows its next refill", async () => {
+  const source: UsageLimitSourceSnapshot = {
+    id: UsageLimitSourceId.make("antigravity-quota"),
+    kind: "http",
+    label: "Antigravity",
+    checkedAt,
+    accounts: [],
+    quotaAccounts: [
+      {
+        id: "antigravity",
+        label: "Antigravity",
+        windows: [
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini weekly",
+            usedPercent: 23,
+            windowDurationMins: 10080,
+            resetsAt: "2026-10-30T21:00:00Z",
+          },
+          {
+            id: "thirdparty-weekly",
+            kind: "weekly",
+            label: "Claude and GPT weekly",
+            usedPercent: 0,
+          },
+        ],
+      },
+    ],
+  };
+  const presentations = new Map([
+    [
+      EnvironmentId.make("desk"),
+      {
+        entry: { target: { label: "Desk" } },
+        serverConfig: { providers: [], usageLimitSources: [source] },
+      },
+    ],
+  ]);
+  await using screen = await render(
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  );
+  await expect.element(screen.getByText("↻ +23% in 5d 5h")).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Antigravity: 100% left" }))
+    .toBeVisible();
+  await screen.getByRole("button", { name: /^Antigravity: 77% left/ }).click();
+  await expect.element(screen.getByText("Even pace", { exact: true })).toBeVisible();
 });

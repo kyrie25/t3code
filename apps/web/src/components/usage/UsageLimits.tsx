@@ -55,7 +55,7 @@ const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof Ga
   },
 };
 
-export function barColor(driver?: ServerProvider["driver"]): string {
+export function barColor(driver: ServerProvider["driver"]): string {
   const presentation = Object.values(PROVIDER_PRESENTATION).find(
     (entry) => entry.driverKind === driver,
   );
@@ -220,7 +220,7 @@ export function LimitWindows({
   now,
   compact = false,
 }: {
-  readonly driver?: ServerProvider["driver"];
+  readonly driver: ServerProvider["driver"];
   readonly accentColor?: string | undefined;
   readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
   readonly now: number;
