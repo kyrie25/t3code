@@ -652,14 +652,16 @@ function PoolWindowCard({
 function PoolSection({
   pool,
   now,
-  label = providerClients.get(pool.driver)?.label ?? String(pool.driver),
-  driver = pool.driver,
+  label: sectionLabel,
+  driver: sectionDriver,
 }: {
   readonly pool: LimitPool;
   readonly now: number;
   readonly label?: string;
   readonly driver?: ProviderDriverKind;
 }) {
+  const driver = sectionDriver ?? pool.driver;
+  const label = sectionLabel ?? providerClients.get(driver)?.label ?? String(driver);
   const color = barColor(driver);
   const windows = displayLimitWindows(pool);
   const m = useMessages();
